@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>still-alive · 这个 GitHub 项目还活着吗？</title>
+<style>
+  :root { color-scheme: light dark; }
+  * { box-sizing: border-box; }
+  body { font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+         margin: 0; padding: 20px 16px 40px; line-height: 1.6; }
+  main { max-width: 560px; margin: 0 auto; }
+  h1 { font-size: 26px; margin: 8px 0 4px; }
+  .sub { opacity: .75; margin: 0 0 20px; }
+  .row { display: flex; gap: 8px; }
+  input { flex: 1; min-width: 0; font-size: 16px; padding: 12px;
+          border: 1px solid #8886; border-radius: 10px; background: transparent; color: inherit; }
+  button { font-size: 16px; padding: 12px 18px; border: 0; border-radius: 10px;
+           background: #2da44e; color: #fff; cursor: pointer; }
+  button.secondary { background: transparent; color: inherit; border: 1px solid #8886; }
+  .card { border: 1px solid #8886; border-radius: 14px; padding: 18px; margin-top: 20px; }
+  .score { font-size: 44px; font-weight: 700; line-height: 1.1; }
+  .verdict { font-size: 20px; font-weight: 600; }
+  .alive { color: #2da44e; } .slowing { color: #bf8700; }
+  .dormant { color: #bc4c00; } .dead, .archived { color: #cf222e; }
+  ul { padding-left: 20px; } li { margin: 4px 0; }
+  .err { color: #cf222e; margin-top: 16px; }
+  footer { margin-top: 36px; font-size: 14px; opacity: .85; }
+  footer a { color: inherit; }
+  .links { display: flex; flex-wrap: wrap; gap: 8px 16px; padding: 0; list-style: none; }
+</style>
+</head>
+<body>
+<main>
+  <h1>🫀 still-alive</h1>
+  <p class="sub">这个 GitHub 项目还活着吗？粘贴仓库链接或输入 owner/repo，给你 0–100 分和结论。</p>
+
+  <div class="row">
+    <input id="repo" type="text" inputmode="url" autocomplete="off"
+           placeholder="例如 psf/black 或 https://github.com/psf/black">
+    <button id="go">查一下</button>
+  </div>
+  <p><button id="demo" class="secondary">先看离线示例</button></p>
+
+  <div id="out"></div>
+
+  <footer>
+    <p>评分看四件事：最近提交（50 分）、最新 Release（20 分）、未关闭 Issue 积压（15 分）、
+       Stars/Forks 热度（15 分）。已归档直接判「已归档」，两年没提交直接判「已停更」。
+       数据来自 GitHub 公开 API，未登录约 60 次/小时。</p>
+    <p>📖 <a href="https://github.com/zaoqibushuijiao-ctrl/still-alive/blob/main/TUTORIAL.zh-CN.md">中文教程</a>
+       · <a href="https://github.com/zaoqibushuijiao-ctrl/still-alive">GitHub 仓库</a></p>
+    <p>姊妹项目：</p>
+    <ul class="links">
+      <li><a href="https://zaoqibushuijiao-ctrl.github.io/should-i-clone/">should-i-clone</a></li>
+      <li><a href="https://zaoqibushuijiao-ctrl.github.io/clone-size/">clone-size</a></li>
+      <li><a href="https://zaoqibushuijiao-ctrl.github.io/api-bill/">api-bill</a></li>
+      <li><a href="https://zaoqibushuijiao-ctrl.github.io/readme-doctor/">readme-doctor</a></li>
+    </ul>
+  </footer>
+</main>
+
+<script>
+"use strict";
+// Scoring mirrors still_alive/core.py exactly.
+const LABELS = { alive: "还活着", slowing: "在放缓", dormant: "休眠中", dead: "已停更", archived: "已归档" };
+
+function parseRepo(text) {
+  const s = (text || "").trim();
+  let m = s.match(/^git@github\.com:([^/]+)\/(.+?)(?:\.git)?$/);
+  if (m) return [m[1], m[2].replace(/\.git$/, "")];
+  m = s.match(/^(?:https?:\/\/)?(?:www\.)?github\.com\/([^/]+)\/([^/?#]+)/);
+  if (m) return [m[1], m[2].replace(/\.git$/, "")];
+  m = s.match(/^([A-Za-z0-9][A-Za-z0-9-]*)\/([A-Za-z0-9._-]+)$/);
+  if (m) return [m[1], m[2].replace(/\.git$/, "")];
+  return null;
+}
+
+function daysAgo(iso, now) {
+  if (!iso) return null;
+  return Math.max(0, Math.floor((now - new Date(iso).getTime()) / 86400000));
+}
+function tier(days, table) {
+  for (const [limit, points] of table) if (days <= limit) return points;
+  return 0;
+}
+function ago(days) {
+  if (days === 0) return "今天";
+  if (days < 30) return days + " 天前";
+  if (days < 365) return "约 " + Math.floor(days / 30) + " 个月前";
+  return "约 " + (days / 365).toFixed(1) + " 年前";
+}
+
+function assess(d, now) {
+  now = now || Date.now();
+  const pushDays = daysAgo(d.pushed_at, now);
+  const releaseDays = daysAgo(d.latest_release_at, now);
+  const parts = {
+    push: pushDays === null ? 0 : tier(pushDays, [[7,50],[30,45],[90,38],[180,30],[365,20],[730,10],[1095,5]]),
+    release: releaseDays === null ? 8 : tier(releaseDays, [[30,20],[90,17],[180,13],[365,9],[730,4]]),
+    issues: tier(d.open_issues, [[0,15],[10,13],[50,11],[200,8],[1000,4]]) || 2,
+    popularity: 0
+  };
+  for (const [limit, p] of [[10000,10],[1000,8],[100,6],[10,4],[1,2]])
+    if (d.stars >= limit) { parts.popularity += p; break; }
+  for (const [limit, p] of [[1000,5],[100,4],[10,3],[1,1]])
+    if (d.forks >= limit) { parts.popularity += p; break; }
+  if (d.open_issues > 1000) parts.issues = 2;
+
+  let score = parts.push + parts.release + parts.issues + parts.popularity;
+  let verdict;
+  if (d.archived) { verdict = "archived"; score = Math.min(score, 10); }
+  else if (pushDays === null || pushDays > 730) verdict = "dead";
+  else if (score >= 70 && pushDays <= 180) verdict = "alive";
+  else if (score >= 45 && pushDays <= 365) verdict = "slowing";
+  else if (score >= 25) verdict = "dormant";
+  else verdict = "dead";
+
+  const reasons = [];
+  if (d.archived) reasons.push("仓库已被作者归档（archived），不会再有更新。");
+  reasons.push(pushDays === null ? "拿不到最近提交时间。"
+    : "最近一次提交在" + ago(pushDays) + "（提交新鲜度 " + parts.push + "/50 分）。");
+  reasons.push(releaseDays === null
+    ? "没有 GitHub Release（发布新鲜度按中性计 " + parts.release + "/20 分，很多健康项目只靠提交发布）。"
+    : "最新 Release 在" + ago(releaseDays) + "（发布新鲜度 " + parts.release + "/20 分）。");
+  reasons.push("未关闭 Issue " + d.open_issues + " 个（积压情况 " + parts.issues + "/15 分）。");
+  reasons.push("Stars " + d.stars + "、Forks " + d.forks + "（热度 " + parts.popularity + "/15 分）。");
+  if (!d.archived && pushDays !== null && pushDays > 730)
+    reasons.push("超过两年没有提交，无论曾经多热门，都按已停更处理。");
+  return { score, verdict, reasons };
+}
+
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+}
+
+function show(d, demo) {
+  const r = assess(d);
+  document.getElementById("out").innerHTML =
+    '<div class="card">' +
+    "<div><a href=\"" + esc(d.html_url) + "\">" + esc(d.full_name) + "</a>" +
+    (demo ? "（离线示例数据，不是真实仓库）" : "") + "</div>" +
+    '<div class="score">' + r.score + '<small>/100</small></div>' +
+    '<div class="verdict ' + r.verdict + '">' + LABELS[r.verdict] + " (" + r.verdict + ")</div>" +
+    "<ul>" + r.reasons.map(x => "<li>" + esc(x) + "</li>").join("") + "</ul></div>";
+}
+
+function showError(msg) {
+  document.getElementById("out").innerHTML = '<p class="err">' + esc(msg) + "</p>";
+}
+
+async function check() {
+  const parsed = parseRepo(document.getElementById("repo").value);
+  if (!parsed) { showError("解析不了这个输入，请用 owner/repo 或完整的 GitHub 链接。"); return; }
+  const [owner, repo] = parsed;
+  showError("查询中…");
+  try {
+    const resp = await fetch("https://api.github.com/repos/" + owner + "/" + repo);
+    if (resp.status === 404) { showError("找不到这个仓库，请检查拼写。"); return; }
+    if (resp.status === 403 || resp.status === 429) {
+      showError("GitHub API 限流了（未登录约 60 次/小时），稍后再试，或用命令行版配 GITHUB_TOKEN。"); return;
+    }
+    if (!resp.ok) { showError("GitHub API 返回了 HTTP " + resp.status + "，稍后再试。"); return; }
+    const info = await resp.json();
+    let releaseAt = null;
+    const rel = await fetch("https://api.github.com/repos/" + owner + "/" + repo + "/releases/latest");
+    if (rel.ok) { const rj = await rel.json(); releaseAt = rj.published_at || rj.created_at || null; }
+    // 404 here just means "no releases" — that is fine.
+    show({
+      full_name: info.full_name, html_url: info.html_url,
+      pushed_at: info.pushed_at, archived: !!info.archived,
+      open_issues: info.open_issues_count || 0,
+      stars: info.stargazers_count || 0, forks: info.forks_count || 0,
+      latest_release_at: releaseAt
+    }, false);
+  } catch (e) {
+    showError("连不上 GitHub API，请检查网络后重试。");
+  }
+}
+
+document.getElementById("go").addEventListener("click", check);
+document.getElementById("repo").addEventListener("keydown", e => { if (e.key === "Enter") check(); });
+document.getElementById("demo").addEventListener("click", () => {
+  const now = Date.now();
+  show({
+    full_name: "demo/example-project", html_url: "https://github.com/demo/example-project",
+    pushed_at: new Date(now - 3 * 86400000).toISOString(), archived: false,
+    open_issues: 8, stars: 1234, forks: 123,
+    latest_release_at: new Date(now - 12 * 86400000).toISOString()
+  }, true);
+});
+</script>
+</body>
+</html>
