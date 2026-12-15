@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "still-alive"
+version = "0.1.0"
+description = "Is this GitHub project still alive? A 0-100 liveness score with reasons, in Chinese and English."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+authors = [{ name = "pei" }]
+keywords = ["github", "open-source", "cli", "maintenance", "repo-health"]
+classifiers = [
+    "Environment :: Console",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Topic :: Software Development",
+]
+
+[project.scripts]
+still-alive = "still_alive.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/zaoqibushuijiao-ctrl/still-alive"
+Issues = "https://github.com/zaoqibushuijiao-ctrl/still-alive/issues"
+
+[tool.setuptools.packages.find]
+include = ["still_alive*"]
